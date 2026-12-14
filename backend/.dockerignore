@@ -1,0 +1,24 @@
+
+# Python environments
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Git and editor files
+.git/
+.vscode/
+.idea/
+
+# Tests and temporary files
+.pytest_cache/
+*.log
+*.tmp
+*.bak

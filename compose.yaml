@@ -1,0 +1,22 @@
+
+name: cloudtimemachine
+
+services:
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: cloudtimemachine-api:local
+    ports:
+      - "127.0.0.1:8100:8100"
+    networks:
+      - ctm_network
+    mem_limit: 512m
+    cpus: 1.0
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  ctm_network:
+    driver: bridge
