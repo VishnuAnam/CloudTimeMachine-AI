@@ -17,6 +17,31 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Database name required}
+      POSTGRES_USER: ${POSTGRES_USER:?Database user required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password required}
+    volumes:
+      - ctm_postgres_data:/var/lib/postgresql/data
+    networks:
+      - ctm_network
+    mem_limit: 512m
+    cpus: 1.0
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 networks:
   ctm_network:
     driver: bridge
+
+volumes:
+  ctm_postgres_data:
+
