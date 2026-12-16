@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from backend import main
+import pytest
 
 
 class FakeCursor:
@@ -106,5 +107,75 @@ def test_create_event_rejects_empty_service_name():
             "description": "Invalid event.",
         },
     )
+
+
+    assert response.status_code == 422
+@pytest.mark.parametrize(
+    ("filters", "expected_params", "expected_clause"),
+    [
+        ({"service_name": "api"}, ("api", 50, 0), "service_name = %s"),
+        (
+            {"event_type": "high_cpu_usage"},
+            ("high_cpu_usage", 50, 0),
+            "event_type = %s",
+        ),
+        ({"severity": "warning"}, ("warning", 50, 0), "severity = %s"),
+    ],
+)
+def test_list_events_applies_individual_filters(
+    monkeypatch, filters, expected_params, expected_clause
+):
+    fake_connection = FakeConnection()
+    monkeypatch.setattr(
+        main,
+        "get_database_connection",
+        lambda: fake_connection,
+    )
+
+    response = client.get("/events", params=filters)
+
+    assert response.status_code == 200
+    assert fake_connection.fake_cursor.params == expected_params
+    assert expected_clause in fake_connection.fake_cursor.query
+
+
+def test_list_events_applies_combined_filters_and_pagination(monkeypatch):
+    fake_connection = FakeConnection()
+    monkeypatch.setattr(
+        main,
+        "get_database_connection",
+        lambda: fake_connection,
+    )
+
+    response = client.get(
+        "/events",
+        params={
+            "service_name": "api",
+            "event_type": "high_cpu_usage",
+            "severity": "warning",
+            "limit": 10,
+            "offset": 5,
+        },
+    )
+
+    assert response.status_code == 200
+    assert fake_connection.fake_cursor.params == (
+        "api",
+        "high_cpu_usage",
+        "warning",
+        10,
+        5,
+    )
+    assert "service_name = %s" in fake_connection.fake_cursor.query
+    assert "event_type = %s" in fake_connection.fake_cursor.query
+    assert "severity = %s" in fake_connection.fake_cursor.query
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"limit": 0}, {"limit": 101}, {"offset": -1}],
+)
+def test_list_events_rejects_invalid_pagination(params):
+    response = client.get("/events", params=params)
 
     assert response.status_code == 422

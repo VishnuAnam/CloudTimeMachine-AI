@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 app = FastAPI(
@@ -112,19 +112,42 @@ def create_event(event: InfrastructureEvent):
 
 
 @app.get("/events")
-def list_events():
+def list_events(
+    service_name: str | None = None,
+    event_type: str | None = None,
+    severity: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
     try:
+        filters = []
+        params = []
+
+        for column, value in (
+            ("service_name", service_name),
+            ("event_type", event_type),
+            ("severity", severity),
+        ):
+            if value is not None:
+                filters.append(f"{column} = %s")
+                params.append(value)
+
+        where_clause = (
+            f"WHERE {' AND '.join(filters)}" if filters else ""
+        )
+        query = f"""
+            SELECT id, service_name, event_type,
+                   severity, description, created_at
+            FROM infrastructure_events
+            {where_clause}
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s OFFSET %s;
+        """
+        params.extend((limit, offset))
+
         with get_database_connection() as connection:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT id, service_name, event_type,
-                           severity, description, created_at
-                    FROM infrastructure_events
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT 100;
-                    """
-                )
+                cursor.execute(query, tuple(params))
                 rows = cursor.fetchall()
 
         return [
@@ -134,7 +157,7 @@ def list_events():
                 "event_type": row[2],
                 "severity": row[3],
                 "description": row[4],
-                "created_at": row[5]
+                "created_at": row[5],
             }
             for row in rows
         ]
@@ -142,5 +165,5 @@ def list_events():
     except (psycopg.Error, OSError, KeyError, ValueError):
         raise HTTPException(
             status_code=503,
-            detail="Unable to retrieve infrastructure events"
+            detail="Unable to retrieve infrastructure events",
         )
