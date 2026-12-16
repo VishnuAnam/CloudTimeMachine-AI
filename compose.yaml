@@ -21,6 +21,16 @@ services:
     restart: "no"
     security_opt:
       - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
   database:
     image: postgres:17-alpine
@@ -62,6 +72,26 @@ services:
     restart: "no"
     security_opt:
       - no-new-privileges:true
+
+  event-collector:
+    image: python:3.10-slim
+    command: ["python", "/app/event_collector.py"]
+    environment:
+      CTM_API_BASE_URL: http://api:8100
+      CTM_POLL_INTERVAL_SECONDS: "10"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./monitoring/event_collector.py:/app/event_collector.py:ro
+    networks:
+      - ctm_network
+    mem_limit: 128m
+    cpus: 0.25
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
 
 networks:
   ctm_network:
