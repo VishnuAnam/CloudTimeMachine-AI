@@ -31,6 +31,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password required}
     volumes:
       - ctm_postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
     networks:
       - ctm_network
     mem_limit: 512m
@@ -50,4 +51,3 @@ networks:
 
 volumes:
   ctm_postgres_data:
-
