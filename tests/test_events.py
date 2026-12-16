@@ -179,3 +179,22 @@ def test_list_events_rejects_invalid_pagination(params):
     response = client.get("/events", params=params)
 
     assert response.status_code == 422
+def test_metrics_endpoint_exposes_prometheus_metrics():
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert "text/plain" in response.headers["content-type"]
+    assert "python_info" in response.text
+def test_metrics_record_request_count_and_duration():
+    client.get("/health")
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert (
+        'ctm_http_requests_total{method="GET",route="/health",status_code="200"}'
+        in response.text
+    )
+    assert (
+        'ctm_http_request_duration_seconds_count{method="GET",route="/health"}'
+        in response.text
+    )

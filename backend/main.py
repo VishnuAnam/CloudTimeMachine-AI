@@ -1,17 +1,52 @@
-
-
 import os
+import time
 from datetime import datetime, timezone
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from prometheus_client import Counter, Histogram, make_asgi_app
 from pydantic import BaseModel, Field
 
 app = FastAPI(
     title="CloudTimeMachine AI",
     description="Infrastructure replay and recovery simulation platform",
-    version="0.1.0"
+    version="0.1.0",
 )
+
+app.mount("/metrics", make_asgi_app())
+
+HTTP_REQUESTS = Counter(
+    "ctm_http_requests_total",
+    "Total HTTP requests handled by the API.",
+    ["method", "route", "status_code"],
+)
+
+HTTP_REQUEST_DURATION = Histogram(
+    "ctm_http_request_duration_seconds",
+    "HTTP request duration in seconds.",
+    ["method", "route"],
+)
+
+
+@app.middleware("http")
+async def record_http_metrics(request: Request, call_next):
+    start_time = time.perf_counter()
+    status_code = "500"
+
+    try:
+        response = await call_next(request)
+        status_code = str(response.status_code)
+        return response
+    finally:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", "unmatched")
+        labels = (request.method, route_path)
+
+        HTTP_REQUESTS.labels(*labels, status_code).inc()
+        HTTP_REQUEST_DURATION.labels(*labels).observe(
+            time.perf_counter() - start_time
+        )
+
 
 class InfrastructureEvent(BaseModel):
     service_name: str = Field(min_length=1, max_length=100)
@@ -25,7 +60,7 @@ def home():
     return {
         "project": "CloudTimeMachine AI",
         "message": "Infrastructure simulation API is running",
-        "status": "healthy"
+        "status": "healthy",
     }
 
 
@@ -34,7 +69,7 @@ def health_check():
     return {
         "status": "healthy",
         "service": "cloudtimemachine-api",
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -47,7 +82,7 @@ def database_health_check():
             dbname=os.environ["POSTGRES_DB"],
             user=os.environ["POSTGRES_USER"],
             password=os.environ["POSTGRES_PASSWORD"],
-            connect_timeout=5
+            connect_timeout=5,
         ) as connection:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1;")
@@ -59,14 +94,16 @@ def database_health_check():
         return {
             "status": "healthy",
             "database": "connected",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     except (psycopg.Error, OSError, KeyError, ValueError, RuntimeError):
         raise HTTPException(
             status_code=503,
-            detail="Database connection unavailable"
+            detail="Database connection unavailable",
         )
+
+
 def get_database_connection():
     return psycopg.connect(
         host=os.environ["POSTGRES_HOST"],
@@ -74,8 +111,9 @@ def get_database_connection():
         dbname=os.environ["POSTGRES_DB"],
         user=os.environ["POSTGRES_USER"],
         password=os.environ["POSTGRES_PASSWORD"],
-        connect_timeout=5
+        connect_timeout=5,
     )
+
 
 @app.post("/events", status_code=201)
 def create_event(event: InfrastructureEvent):
@@ -93,21 +131,21 @@ def create_event(event: InfrastructureEvent):
                         event.service_name,
                         event.event_type,
                         event.severity,
-                        event.description
-                    )
+                        event.description,
+                    ),
                 )
                 event_id, created_at = cursor.fetchone()
 
         return {
             "id": event_id,
             **event.model_dump(),
-            "created_at": created_at
+            "created_at": created_at,
         }
 
     except (psycopg.Error, OSError, KeyError, ValueError):
         raise HTTPException(
             status_code=503,
-            detail="Unable to save infrastructure event"
+            detail="Unable to save infrastructure event",
         )
 
 

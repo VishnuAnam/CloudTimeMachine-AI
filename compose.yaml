@@ -1,4 +1,3 @@
-
 name: cloudtimemachine
 
 services:
@@ -45,9 +44,29 @@ services:
       timeout: 5s
       retries: 5
 
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ctm_prometheus_data:/prometheus
+    networks:
+      - ctm_network
+    mem_limit: 512m
+    cpus: 0.5
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+
 networks:
   ctm_network:
     driver: bridge
 
 volumes:
   ctm_postgres_data:
+  ctm_prometheus_data:
