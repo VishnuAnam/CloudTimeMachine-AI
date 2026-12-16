@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import main
-import pytest
 
 
 class FakeCursor:
@@ -108,8 +108,9 @@ def test_create_event_rejects_empty_service_name():
         },
     )
 
-
     assert response.status_code == 422
+
+
 @pytest.mark.parametrize(
     ("filters", "expected_params", "expected_clause"),
     [
@@ -179,12 +180,16 @@ def test_list_events_rejects_invalid_pagination(params):
     response = client.get("/events", params=params)
 
     assert response.status_code == 422
+
+
 def test_metrics_endpoint_exposes_prometheus_metrics():
     response = client.get("/metrics")
 
     assert response.status_code == 200
     assert "text/plain" in response.headers["content-type"]
     assert "python_info" in response.text
+
+
 def test_metrics_record_request_count_and_duration():
     client.get("/health")
     response = client.get("/metrics")
@@ -198,3 +203,76 @@ def test_metrics_record_request_count_and_duration():
         'ctm_http_request_duration_seconds_count{method="GET",route="/health"}'
         in response.text
     )
+
+
+@pytest.mark.parametrize(
+    ("healthy", "expected_status", "expected_metric"),
+    [
+        (True, 200, "ctm_database_up 1.0"),
+        (False, 503, "ctm_database_up 0.0"),
+    ],
+)
+def test_database_health_metric_tracks_health(
+    monkeypatch, healthy, expected_status, expected_metric
+):
+    monkeypatch.setenv("POSTGRES_HOST", "database")
+    monkeypatch.setenv("POSTGRES_PORT", "5432")
+    monkeypatch.setenv("POSTGRES_DB", "test_db")
+    monkeypatch.setenv("POSTGRES_USER", "test_user")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "test_password")
+
+    if healthy:
+        fake_connection = FakeConnection()
+        fake_connection.fake_cursor.fetchone = lambda: (1,)
+        monkeypatch.setattr(
+            main.psycopg,
+            "connect",
+            lambda **kwargs: fake_connection,
+        )
+    else:
+
+        def fail_connection(**kwargs):
+            raise RuntimeError("Database unavailable")
+
+        monkeypatch.setattr(main.psycopg, "connect", fail_connection)
+
+    response = client.get("/db-health")
+    metrics = client.get("/metrics")
+
+    assert response.status_code == expected_status
+    assert expected_metric in metrics.text
+
+
+def test_event_counter_increments_when_event_is_saved(monkeypatch):
+    def read_event_counter():
+        metrics = client.get("/metrics").text
+        line = next(
+            line
+            for line in metrics.splitlines()
+            if line.startswith("ctm_infrastructure_events_created_total ")
+        )
+        return float(line.split()[-1])
+
+    before = read_event_counter()
+
+    fake_connection = FakeConnection()
+    monkeypatch.setattr(
+        main,
+        "get_database_connection",
+        lambda: fake_connection,
+    )
+
+    response = client.post(
+        "/events",
+        json={
+            "service_name": "api",
+            "event_type": "test_event",
+            "severity": "info",
+            "description": "Created by a metrics test.",
+        },
+    )
+
+    after = read_event_counter()
+
+    assert response.status_code == 201
+    assert after == before + 1

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request
-from prometheus_client import Counter, Histogram, make_asgi_app
+from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from pydantic import BaseModel, Field
 
 app = FastAPI(
@@ -25,6 +25,16 @@ HTTP_REQUEST_DURATION = Histogram(
     "ctm_http_request_duration_seconds",
     "HTTP request duration in seconds.",
     ["method", "route"],
+)
+
+DATABASE_UP = Gauge(
+    "ctm_database_up",
+    "Database health status: 1 means healthy, 0 means unhealthy.",
+)
+
+INFRA_EVENTS_CREATED = Counter(
+    "ctm_infrastructure_events_created_total",
+    "Total infrastructure events successfully stored.",
 )
 
 
@@ -91,6 +101,8 @@ def database_health_check():
         if result is None or result[0] != 1:
             raise RuntimeError("Database health query failed")
 
+        DATABASE_UP.set(1)
+
         return {
             "status": "healthy",
             "database": "connected",
@@ -98,6 +110,7 @@ def database_health_check():
         }
 
     except (psycopg.Error, OSError, KeyError, ValueError, RuntimeError):
+        DATABASE_UP.set(0)
         raise HTTPException(
             status_code=503,
             detail="Database connection unavailable",
@@ -135,6 +148,8 @@ def create_event(event: InfrastructureEvent):
                     ),
                 )
                 event_id, created_at = cursor.fetchone()
+
+        INFRA_EVENTS_CREATED.inc()
 
         return {
             "id": event_id,
