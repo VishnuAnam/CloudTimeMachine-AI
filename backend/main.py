@@ -6,6 +6,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request
 from prometheus_client import Counter, Gauge, Histogram, make_asgi_app
 from pydantic import BaseModel, Field
+from typing import Literal
 
 app = FastAPI(
     title="CloudTimeMachine AI",
@@ -37,6 +38,36 @@ INFRA_EVENTS_CREATED = Counter(
     "Total infrastructure events successfully stored.",
 )
 
+CONTAINER_CPU_USAGE = Gauge(
+    "ctm_container_cpu_usage_percent",
+    "Container CPU usage as a percentage of its Compose CPU limit.",
+    ["service"],
+)
+
+CONTAINER_MEMORY_USAGE = Gauge(
+    "ctm_container_memory_usage_bytes",
+    "Container memory usage in bytes.",
+    ["service"],
+)
+
+CONTAINER_MEMORY_LIMIT = Gauge(
+    "ctm_container_memory_limit_bytes",
+    "Container memory limit in bytes.",
+    ["service"],
+)
+
+CONTAINER_MEMORY_RATIO = Gauge(
+    "ctm_container_memory_usage_ratio",
+    "Container memory usage divided by its memory limit.",
+    ["service"],
+)
+
+CONTAINER_RESOURCE_SAMPLE_TIME = Gauge(
+    "ctm_container_resource_sample_timestamp_seconds",
+    "Unix timestamp of the latest container resource sample.",
+    ["service"],
+)
+
 
 @app.middleware("http")
 async def record_http_metrics(request: Request, call_next):
@@ -63,6 +94,13 @@ class InfrastructureEvent(BaseModel):
     event_type: str = Field(min_length=1, max_length=100)
     severity: str = Field(min_length=1, max_length=20)
     description: str = Field(min_length=1)
+
+
+class ResourceSample(BaseModel):
+    service_name: Literal["api", "database", "event-collector", "prometheus"]
+    cpu_percent: float = Field(ge=0)
+    memory_usage_bytes: int = Field(ge=0)
+    memory_limit_bytes: int = Field(gt=0)
 
 
 @app.get("/")
@@ -162,6 +200,24 @@ def create_event(event: InfrastructureEvent):
             status_code=503,
             detail="Unable to save infrastructure event",
         )
+
+
+@app.post("/resource-metrics", status_code=202)
+def record_resource_sample(sample: ResourceSample):
+    service = sample.service_name
+    memory_ratio = sample.memory_usage_bytes / sample.memory_limit_bytes
+
+    CONTAINER_CPU_USAGE.labels(service).set(sample.cpu_percent)
+    CONTAINER_MEMORY_USAGE.labels(service).set(sample.memory_usage_bytes)
+    CONTAINER_MEMORY_LIMIT.labels(service).set(sample.memory_limit_bytes)
+    CONTAINER_MEMORY_RATIO.labels(service).set(memory_ratio)
+    CONTAINER_RESOURCE_SAMPLE_TIME.labels(service).set(time.time())
+
+    return {
+        "status": "accepted",
+        "service_name": service,
+        "memory_usage_ratio": memory_ratio,
+    }
 
 
 @app.get("/events")
