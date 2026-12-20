@@ -66,7 +66,7 @@ $startEvent = Send-CtmEvent @{
     severity = "info"
     description = $startDescription
 }
-$startEventId = [int]$startEvent.id
+$startEventId = [long]$startEvent.id
 
 try {
     $FaultStartedAt = [DateTimeOffset]::UtcNow
@@ -122,11 +122,11 @@ if ($apiRecovered) {
 Start-Sleep -Seconds 12
 $healthTransitions = @()
 if ($apiRecovered) {
-    $recentEvents = @(Invoke-RestMethod -Uri "$ApiBaseUrl/events?service_name=api&limit=50" -TimeoutSec 5)
+    $recentEvents = Invoke-RestMethod -Uri "$ApiBaseUrl/events?service_name=api&limit=50" -TimeoutSec 5
     $healthTransitions = @(
         foreach ($event in $recentEvents) {
             if (
-                [int]$event.id -gt $startEventId -and
+                [long]$event.id -gt $startEventId -and
                 $event.event_type -in @("health_check_unavailable", "health_check_recovered")
             ) {
                 [pscustomobject]@{
