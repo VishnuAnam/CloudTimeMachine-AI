@@ -60,12 +60,13 @@ $startDescription = @{
     scenario = "bounded_api_pause"
     requested_pause_seconds = $PauseSeconds
 } | ConvertTo-Json -Compress
-$null = Send-CtmEvent @{
+$startEvent = Send-CtmEvent @{
     service_name = "api"
     event_type = "bounded_replay_started"
     severity = "info"
     description = $startDescription
 }
+$startEventId = [int]$startEvent.id
 
 try {
     $FaultStartedAt = [DateTimeOffset]::UtcNow
@@ -125,8 +126,8 @@ if ($apiRecovered) {
     $healthTransitions = @(
         foreach ($event in $recentEvents) {
             if (
-                $event.event_type -in @("health_check_unavailable", "health_check_recovered") -and
-                [DateTimeOffset]::Parse($event.created_at).ToUniversalTime() -ge $FaultStartedAt
+                [int]$event.id -gt $startEventId -and
+                $event.event_type -in @("health_check_unavailable", "health_check_recovered")
             ) {
                 [pscustomobject]@{
                     event_id = $event.id
