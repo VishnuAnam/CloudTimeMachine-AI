@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudTimeMachine AI — Recovery Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #0b1020;
+      color: #edf2ff;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 18px; }
+    main { width: min(1050px, 100%); margin: auto; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0; font-size: clamp(1.8rem, 4vw, 2.7rem); }
+    h2 { margin-top: 0; font-size: 1.1rem; }
+    p { color: #aab6d0; line-height: 1.55; }
+    .eyebrow { color: #8ea7ff; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; }
+    .card {
+      padding: 20px; border: 1px solid #25314d; border-radius: 14px;
+      background: #121a2e;
+    }
+    .label { color: #aab6d0; font-size: .88rem; }
+    .value { margin-top: 8px; font-size: clamp(1.6rem, 4vw, 2.2rem); font-weight: 700; }
+    .unit { color: #aab6d0; font-size: .9rem; font-weight: 500; }
+    .accent { color: #8ea7ff; }
+    .good { color: #69e0b1; }
+    .strategy { margin-top: 18px; }
+    .strategy-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .sample { margin-top: 14px; }
+    .sample-line { display: flex; justify-content: space-between; gap: 12px; font-size: .88rem; }
+    .bar { height: 9px; margin-top: 6px; overflow: hidden; border-radius: 99px; background: #25314d; }
+    .fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, #657cff, #55d6c2); }
+    .note { margin-top: 18px; padding: 14px 16px; border-left: 3px solid #8ea7ff; background: #121a2e; border-radius: 8px; }
+    footer { margin-top: 22px; color: #8491ac; font-size: .82rem; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">Local experiment · API recovery</div>
+    <h1>CloudTimeMachine AI</h1>
+    <p>Recovery strategy comparison · 20 December 2026</p>
+  </header>
+
+  <section class="grid" aria-label="Comparison summary">
+    <article class="card">
+      <div class="label">Faster median in this sample</div>
+      <div class="value accent">Pause / unpause</div>
+      <p>3 of 3 API runs recovered</p>
+    </article>
+    <article class="card">
+      <div class="label">Median difference</div>
+      <div class="value">2,013.88 <span class="unit">ms</span></div>
+      <p>Stop / wait / start was 14.51% higher</p>
+    </article>
+    <article class="card">
+      <div class="label">Planned outage</div>
+      <div class="value">12 <span class="unit">seconds</span></div>
+      <p>Durations include the planned outage and local timing overhead.</p>
+    </article>
+  </section>
+
+  <section id="strategies" aria-label="Run details"></section>
+
+  <aside class="note">
+    <strong>Database checks</strong>
+    <p>Pause / unpause: healthy after all 3 runs. Stop / wait / start: preflight passed for each run; database was healthy after the series. It was not checked separately after each stop/start run.</p>
+  </aside>
+
+  <footer>
+    One local scenario with three runs per strategy. This is an initial comparison, not a guarantee of performance in other scenarios.
+  </footer>
+</main>
+
+<script>
+  const strategies = [
+    {
+      name: "Pause / unpause",
+      samples: [13984.83, 13881.44, 13678.97],
+      median: 13881.44
+    },
+    {
+      name: "Compose stop / wait / start",
+      samples: [15895.32, 15312.38, 16749.77],
+      median: 15895.32
+    }
+  ];
+
+  const maxTime = Math.max(...strategies.flatMap(item => item.samples));
+  const container = document.querySelector("#strategies");
+
+  for (const strategy of strategies) {
+    const card = document.createElement("article");
+    card.className = "card strategy";
+
+    const heading = document.createElement("div");
+    heading.className = "strategy-head";
+    heading.innerHTML =
+      `<h2>${strategy.name}</h2><div class="good">Median: ${strategy.median.toLocaleString()} ms</div>`;
+    card.appendChild(heading);
+
+    strategy.samples.forEach((time, index) => {
+      const sample = document.createElement("div");
+      sample.className = "sample";
+      sample.innerHTML = `
+        <div class="sample-line">
+          <span>Run ${index + 1}</span>
+          <span>${time.toLocaleString()} ms · API recovered</span>
+        </div>
+        <div class="bar" role="img" aria-label="Run ${index + 1}: ${time} milliseconds">
+          <div class="fill" style="width:${(time / maxTime) * 100}%"></div>
+        </div>`;
+      card.appendChild(sample);
+    });
+
+    container.appendChild(card);
+  }
+</script>
+</body>
+</html>
