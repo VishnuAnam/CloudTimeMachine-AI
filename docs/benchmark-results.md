@@ -11,7 +11,7 @@ Three runs were recorded for each strategy with a planned 12-second API outage. 
 | Pause / unpause | 3 | 13,881.44 ms | API recovered in 3/3 runs; database healthy after each run |
 | Compose stop / wait / start | 3 | 15,895.32 ms | API recovered in 3/3 runs; database preflight passed each run and was healthy after the series |
 
-In this sample, pause/unpause had a 2,013.88 ms lower median, or 14.51% lower than stop/wait/start. Three runs do not establish that either strategy will always be faster.
+In this sample, the stop/wait/start median was 2,013.88 ms higher than the pause/unpause median (14.51% relative to pause/unpause). Three runs do not establish that either strategy will always be faster.
 
 The dashboard uses `frontend/comparison.json`. Source replay reports remain local under `artifacts/replays`.
 

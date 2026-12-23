@@ -1,145 +1,190 @@
 # CloudTimeMachine AI
 
-A local prototype for observing a small containerized service, recording infrastructure events and resource metrics, replaying a bounded API outage, and comparing recovery measurements with local AI assistance.
+**Does a FastAPI service recover sooner after a pause or a full restart?** CloudTimeMachine AI is a local Docker Compose lab for comparing the two. It records health changes in PostgreSQL, exposes metrics to Prometheus, and saves replay reports that a local Ollama model can explain.
 
-## Current scope
+[Preview](#preview-the-dashboard) · [Run the lab](#run-the-lab) · [Replay an outage](#replay-an-outage) · [Results](#recovery-results) · [Local AI](#explain-the-evidence-with-ollama) · [CI runs](https://github.com/VishnuAnam/CloudTimeMachine-AI/actions/workflows/ci.yml)
 
-The project runs locally with Docker Compose. It includes a FastAPI service, PostgreSQL event storage, Prometheus metrics collection, and a health event collector. PowerShell tools sample container resources, replay a bounded API pause, and measure read-only API latency. Optional analysis uses a local Ollama model.
+![Recovery dashboard showing a 12-second planned outage and a 2,013.88 ms gap between the two medians](docs/images/dashboard-overview.webp)
 
-## Architecture
+## Preview the dashboard
 
-```mermaid
-flowchart TB
-  Sampler["PowerShell resource sampler"] -->|resource metrics and events| API["FastAPI"]
-  Collector["Health event collector"] -->|health checks and events| API
-  API --> DB["PostgreSQL"]
-  Prom["Prometheus"] -->|scrapes /metrics| API
-  Replay["Bounded API replay"] -->|pauses API and records outcome| API
-  Replay --> Reports["Local JSON reports"]
-  Benchmark["API latency benchmark"] --> API
-  Benchmark --> Reports
-  Reports --> Ollama["Local Ollama analysis"]
+With Python installed, run these commands in PowerShell. If you already have a checkout, run just the last command from the repository root.
+
+```powershell
+git clone https://github.com/VishnuAnam/CloudTimeMachine-AI.git
+Set-Location .\CloudTimeMachine-AI
+python -m http.server 8502 --bind 127.0.0.1 --directory .\frontend
 ```
 
-## Requirements
+Open [127.0.0.1:8502](http://127.0.0.1:8502/). The dashboard reads [the six recorded runs](frontend/comparison.json) directly, so you can explore it with Docker and Ollama stopped. Press **Ctrl+C** to stop the server.
 
-- Windows with Docker Desktop using the Linux engine
-- Docker Compose
-- Python 3.10 and the project virtual environment for the PowerShell and AI tools
-- Ollama and `llama3.2:3b` for local AI analysis
+## Recovery results
 
-## Local configuration
+The API recovered in **all six local runs**. The stop/start median was **2,013.88 ms higher** than the pause/unpause median, a **14.51%** increase relative to pause/unpause.
 
-Create a root `.env` file with the database settings required by Compose:
+| Method | API recovered | Median elapsed time | Database verification |
+| --- | ---: | ---: | --- |
+| Pause → unpause | 3/3 | 13,881.44 ms | Healthy after each run |
+| Stop → wait → start | 3/3 | 15,895.32 ms | Preflight passed before each run. Healthy after the series. |
+
+Both timers ran from the first Docker command to the first successful API health check after resuming or starting the container. That includes the planned **12-second wait**, command overhead, startup time and the health probe. A pause preserves the running process. A restart launches it again. Three runs per method on one machine only tell us how these two scenarios behaved locally.
+
+![Three pause and unpause runs. The API recovered in 13,984.83 ms, 13,881.44 ms and 13,678.97 ms.](docs/images/pause-runs.webp)
+
+<details>
+<summary>See the PowerShell result for the second stop/start run</summary>
+
+The stop/start measurements came from a separate manual experiment. This run took 15,312.38 ms. The repository automates the pause/unpause experiment.
+
+![PowerShell output for Compose stop, wait and start. APIRecovered is True and RecoveryMs is 15312.38.](docs/images/stop-start-result.webp)
+
+</details>
+
+## How it works
+
+```mermaid
+flowchart TD
+    Collector["Health collector"] -->|Health checks and events| API["FastAPI"]
+    Sampler["PowerShell sampler"] -->|CPU and memory| API
+    Prom["Prometheus"] -->|Scrapes metrics| API
+    API -->|Stores and reads events| DB[("PostgreSQL")]
+    Replay["Replay script"] -->|Pause and resume| API
+    Replay --> Report["Replay JSON"]
+    Report --> Analysis["Python analyzers"]
+    Sample["Comparison JSON"] --> Analysis
+    Sample --> Dashboard["Browser dashboard"]
+    Analysis -->|Explain results| Ollama["Local Ollama"]
+```
+
+The [collector](monitoring/event_collector.py) waits 10 seconds between checks by default. It checks the database only when the API responds. During an outage it queues events in memory and retries delivery. As a result, the database can record an event after the API has already recovered. Use the replay timestamps to measure elapsed time.
+
+## Run the lab
+
+The development setup uses Windows, PowerShell, and Docker Desktop with Linux containers. The [Compose file](compose.yaml) defines four services in the `cloudtimemachine` project. Run the following commands from the repository root.
+
+### 1. Configure PostgreSQL
+
+For a new installation, create a file named `.env` in the project root. Replace the password placeholder with a private local value. Keep an existing `.env` if you already have a database volume.
 
 ```dotenv
 POSTGRES_DB=ctm_db
 POSTGRES_USER=ctm_user
-POSTGRES_PASSWORD=replace-with-a-local-password
+POSTGRES_PASSWORD=replace-with-a-private-local-password
 ```
 
-Keep `.env` private and out of Git. The database and Prometheus use named Docker volumes so their data survives container restarts.
+Git ignores `.env`. PostgreSQL applies [the event schema](infrastructure/schema.sql) when it initializes an empty data volume.
 
-## Start and check the stack
-
-From the repository root:
+### 2. Start and verify the services
 
 ```powershell
-docker compose -p cloudtimemachine -f compose.yaml up -d --build
+docker compose -p cloudtimemachine -f compose.yaml up -d --build --wait
 docker compose -p cloudtimemachine -f compose.yaml ps
 Invoke-RestMethod "http://127.0.0.1:8100/health"
 Invoke-RestMethod "http://127.0.0.1:8100/db-health"
 ```
 
-Local endpoints:
+Both endpoints should return `healthy`. The second one runs `SELECT 1` against PostgreSQL. Open the [interactive API docs](http://127.0.0.1:8100/docs) or [Prometheus](http://127.0.0.1:9091/) to explore the running stack.
 
-- API and OpenAPI docs: `http://127.0.0.1:8100/docs`
-- Prometheus: `http://127.0.0.1:9091`
+### 3. Sample container resources
 
-Stop containers while preserving named volumes:
-
-```powershell
-docker compose -p cloudtimemachine -f compose.yaml stop
-```
-
-## API
-
-- `GET /` — service information
-- `GET /health` — API health
-- `GET /db-health` — database connectivity
-- `GET /events` — list recorded infrastructure events
-- `POST /events` — record an event
-- `POST /resource-metrics` — submit container CPU and memory metrics
-- `GET /metrics` — Prometheus scrape endpoint
-
-The schema in `infrastructure/schema.sql` is mounted into PostgreSQL’s initialization directory. PostgreSQL applies it when initializing a fresh data volume.
-
-## Resource monitoring
+Run the [sampler](monitoring/resource_sampler.ps1) in a separate PowerShell terminal. Press **Ctrl+C** to stop sampling.
 
 ```powershell
 .\monitoring\resource_sampler.ps1
 ```
 
-It samples only containers in the `cloudtimemachine` Compose project, posts measurements to the API, and records threshold transitions. Defaults are a 15-second sample interval and 80% CPU and memory thresholds. Prometheus scrapes the API every 15 seconds and retains data for seven days.
+The sampler reads only this project's containers. It waits 15 seconds between cycles and records an alert when CPU or memory reaches 80% of its limit. The alert clears when both drop below 70%. Prometheus scrapes the API every 15 seconds and retains seven days of samples.
 
-## Bounded failure replay
+| PromQL expression | What it shows |
+| --- | --- |
+| `ctm_container_cpu_usage_percent` | CPU as a percentage of each service's configured limit |
+| `100 * ctm_container_memory_usage_ratio` | Memory as a percentage of the container limit |
+| `time() - ctm_container_resource_sample_timestamp_seconds` | Age of the last resource sample in seconds |
 
-With the stack healthy:
+## Replay an outage
+
+> [!WARNING]
+> This experiment temporarily interrupts the local API. Use the local lab only and leave the PowerShell session open until the script finishes.
 
 ```powershell
 .\experiments\replay_api_pause.ps1
 ```
 
-The script pauses only the API for a bounded interval, unpauses it in a `finally` block, checks recovery and database health, and saves a JSON report under `artifacts\replays`.
+The [replay script](experiments/replay_api_pause.ps1) verifies the Compose project, the API container and both health checks. It requests a **12-second pause** by default (configurable from 12 to 20 seconds), runs `unpause` in a `finally` block, then checks API recovery and database connectivity. It waits another 12 seconds for the collector to send queued events. That last wait is outside the recovery measurement.
 
-## API latency benchmark
+Read recent events and the newest local report after the run.
+
+```powershell
+$events = Invoke-RestMethod "http://127.0.0.1:8100/events?service_name=api&limit=10"
+$events | Format-Table id,event_type,created_at -AutoSize
+
+$report = Get-ChildItem .\artifacts\replays\api-pause-*.json |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+Get-Content -LiteralPath $report.FullName -Raw
+```
+
+Each report includes a replay ID, UTC timestamps, elapsed milliseconds, database health, outcome and observed transitions. New reports stay under `artifacts/replays/`. The dashboard continues to display the comparison saved in `frontend/comparison.json`.
+
+If the terminal closes mid-replay, check the API state. If it is still paused, run `docker compose -p cloudtimemachine -f compose.yaml unpause api` and repeat the health checks.
+
+## Explain the evidence with Ollama
+
+This optional step uses Python 3.10 and a local Ollama server. Python computes the comparison statistics before asking `llama3.2:3b` to explain them. If the model is already installed, skip the download.
+
+```powershell
+ollama pull llama3.2:3b
+python .\ai_engine\analyze_comparison.py .\frontend\comparison.json
+```
+
+To explain a single replay, run the following in the same PowerShell session where you set `$report`.
+
+```powershell
+python .\ai_engine\analyze_replay.py $report.FullName
+```
+
+Both [analyzers](ai_engine/) default to `http://127.0.0.1:11434/api/generate`. Check model statements against the JSON, especially claims about causes or which database checks ran.
+
+## Measure endpoint latency
+
+With the API healthy, run the [read-only benchmark](experiments/benchmark_api_latency.ps1).
 
 ```powershell
 .\experiments\benchmark_api_latency.ps1
 ```
 
-By default, it performs 10 warm-up and 100 measured sequential requests to `/health` and `/db-health`. It reports minimum, median, p95 and maximum latency, plus success and failure counts. Its JSON report is saved under `artifacts\benchmarks`. This measures local sequential latency, not concurrent throughput.
+After 10 warm-up requests per endpoint, the script times 100 sequential requests to each endpoint. The recorded run had zero failures.
 
-## Local AI analysis
+| Endpoint | Median | p95 |
+| --- | ---: | ---: |
+| `GET /health` | 8.25 ms | 10.54 ms |
+| `GET /db-health` | 17.98 ms | 31.26 ms |
 
-Ensure Ollama is running and the model is available:
+These are local client timings for individual requests. See [benchmark results](docs/benchmark-results.md) for the full range and measurement limits. New reports go to `artifacts/benchmarks/`.
 
-```powershell
-ollama list
-```
+## API reference
 
-Analyze a replay report:
+| Route | Purpose |
+| --- | --- |
+| `GET /` | Service information |
+| `GET /health` · `GET /db-health` | Check the API process and database connection separately |
+| `GET /events` | List events newest first. Filter by `service_name`, `event_type` or `severity` and paginate with `limit` and `offset`. |
+| `POST /events` | Record an infrastructure event in PostgreSQL |
+| `POST /resource-metrics` | Update CPU and memory gauges for a service |
+| `GET /metrics/` | Read Prometheus metrics |
 
-```powershell
-python .\ai_engine\analyze_replay.py .\artifacts\replays\api-pause-<replay-id>.json
-```
+## Tests and shutdown
 
-Analyze the recovery comparison:
-
-```powershell
-python .\ai_engine\analyze_comparison.py .\artifacts\replays\api-recovery-comparison-2026-12-20.json
-```
-
-Both tools use local Ollama by default and need no paid AI API.
-
-## Dashboard
-
-The dashboard reads `frontend\comparison.json`. From the repository root:
+For a new development checkout, create a virtual environment and install the [test dependencies](requirements-dev.txt). The [CI workflow](.github/workflows/ci.yml) runs pytest on pushes and pull requests targeting `main`.
 
 ```powershell
-python -m http.server 8502 --bind 127.0.0.1 --directory .\frontend
+py -3.10 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Open `http://127.0.0.1:8502/`. Stop the server with Ctrl+C.
-
-## Tests and CI
+Stop any host-side sampler or dashboard with **Ctrl+C**. Stop this project's containers while preserving the PostgreSQL and Prometheus volumes.
 
 ```powershell
-python -m pytest -q
+docker compose -p cloudtimemachine -f compose.yaml stop
 ```
-
-GitHub Actions runs this command on pushes and pull requests targeting `main`, using Python 3.10 and `requirements-dev.txt`.
-
-## Measurement notes
-
-The API recovery comparison and endpoint latency benchmark are separate experiments. Results are local observations, not guarantees for other machines or workloads. See [benchmark results](docs/benchmark-results.md) for measurements and limits.
