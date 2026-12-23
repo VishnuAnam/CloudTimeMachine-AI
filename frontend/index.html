@@ -78,48 +78,182 @@
 </main>
 
 <script>
-  const strategies = [
-    {
-      name: "Pause / unpause",
-      samples: [13984.83, 13881.44, 13678.97],
-      median: 13881.44
-    },
-    {
-      name: "Compose stop / wait / start",
-      samples: [15895.32, 15312.38, 16749.77],
-      median: 15895.32
+const labels = {
+  pause_unpause: "Pause / unpause",
+  compose_stop_wait_start: "Compose stop / wait / start"
+};
+
+const formatMs = value =>
+  `${new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(value)} ms`;
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+async function loadComparison() {
+  const subtitle = document.querySelector("header p");
+  subtitle.textContent = "Loading comparison.json...";
+
+  try {
+    const response = await fetch("./comparison.json", { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Could not load comparison.json (HTTP ${response.status}).`);
     }
-  ];
 
-  const maxTime = Math.max(...strategies.flatMap(item => item.samples));
-  const container = document.querySelector("#strategies");
+    const data = await response.json();
+    if (!Array.isArray(data.strategies) || data.strategies.length < 2) {
+      throw new Error("The JSON needs at least two strategies.");
+    }
 
-  for (const strategy of strategies) {
-    const card = document.createElement("article");
-    card.className = "card strategy";
+    const strategies = data.strategies.map(strategy => {
+      if (!Array.isArray(strategy.samples) || strategy.samples.length === 0) {
+        throw new Error(`No samples found for ${strategy.name}.`);
+      }
 
-    const heading = document.createElement("div");
-    heading.className = "strategy-head";
-    heading.innerHTML =
-      `<h2>${strategy.name}</h2><div class="good">Median: ${strategy.median.toLocaleString()} ms</div>`;
-    card.appendChild(heading);
+      const times = strategy.samples.map(sample =>
+        Number(sample.recovery_duration_ms)
+      );
+      if (times.some(time => !Number.isFinite(time) || time < 0)) {
+        throw new Error(`Invalid recovery duration in ${strategy.name}.`);
+      }
 
-    strategy.samples.forEach((time, index) => {
-      const sample = document.createElement("div");
-      sample.className = "sample";
-      sample.innerHTML = `
-        <div class="sample-line">
-          <span>Run ${index + 1}</span>
-          <span>${time.toLocaleString()} ms · API recovered</span>
-        </div>
-        <div class="bar" role="img" aria-label="Run ${index + 1}: ${time} milliseconds">
-          <div class="fill" style="width:${(time / maxTime) * 100}%"></div>
-        </div>`;
-      card.appendChild(sample);
+      return {
+        ...strategy,
+        label: labels[strategy.name] || strategy.name.replaceAll("_", " "),
+        times,
+        median: median(times),
+        recovered: strategy.samples.filter(
+          sample => sample.api_recovered === true
+        ).length
+      };
     });
 
-    container.appendChild(card);
+    const fastest = strategies.reduce(
+      (best, item) => item.median < best.median ? item : best
+    );
+    const slowest = strategies.reduce(
+      (worst, item) => item.median > worst.median ? item : worst
+    );
+    const difference = slowest.median - fastest.median;
+    const percentHigher = fastest.median > 0
+      ? difference / fastest.median * 100
+      : 0;
+
+    const cards = document.querySelectorAll(".grid .card");
+    cards[0].querySelector(".value").textContent = fastest.label;
+    cards[0].querySelector("p").textContent =
+      `${fastest.recovered} of ${fastest.samples.length} API runs recovered`;
+
+    cards[1].querySelector(".value").innerHTML =
+      `${formatMs(difference).replace(" ms", "")} <span class="unit">ms</span>`;
+    cards[1].querySelector("p").textContent =
+      `${slowest.label} was ${percentHigher.toFixed(2)}% higher`;
+
+    cards[2].querySelector(".value").innerHTML =
+      `${Number(data.planned_outage_seconds)} <span class="unit">seconds</span>`;
+    cards[2].querySelector("p").textContent =
+      data.measurement_note || "Measured recovery times for this comparison.";
+
+    subtitle.textContent =
+      `Recovery strategy comparison · ${data.comparison_id || "local report"}`;
+
+    const maxTime = Math.max(...strategies.flatMap(item => item.times));
+    const container = document.querySelector("#strategies");
+    container.replaceChildren();
+
+    for (const strategy of strategies) {
+      const card = document.createElement("article");
+      card.className = "card strategy";
+
+      const heading = document.createElement("div");
+      heading.className = "strategy-head";
+
+      const title = document.createElement("h2");
+      title.textContent = strategy.label;
+
+      const medianLabel = document.createElement("div");
+      medianLabel.className = "good";
+      medianLabel.textContent = `Median: ${formatMs(strategy.median)}`;
+
+      heading.append(title, medianLabel);
+      card.appendChild(heading);
+
+      strategy.samples.forEach((sample, index) => {
+        const row = document.createElement("div");
+        row.className = "sample";
+
+        const line = document.createElement("div");
+        line.className = "sample-line";
+
+        const runLabel = document.createElement("span");
+        runLabel.textContent = `Run ${index + 1}`;
+
+        const resultLabel = document.createElement("span");
+        resultLabel.textContent =
+          `${formatMs(strategy.times[index])} · ` +
+          (sample.api_recovered ? "API recovered" : "API did not recover");
+
+        line.append(runLabel, resultLabel);
+
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.setAttribute("role", "img");
+        bar.setAttribute(
+          "aria-label",
+          `Run ${index + 1}: ${formatMs(strategy.times[index])}`
+        );
+
+        const fill = document.createElement("div");
+        fill.className = "fill";
+        fill.style.width = `${strategy.times[index] / maxTime * 100}%`;
+
+        bar.appendChild(fill);
+        row.append(line, bar);
+        card.appendChild(row);
+      });
+
+      container.appendChild(card);
+    }
+
+    const databaseLines = strategies.map(strategy => {
+      const details = [];
+      const perRunChecks = strategy.samples.filter(
+        sample => typeof sample.database_healthy_after === "boolean"
+      );
+
+      if (perRunChecks.length > 0) {
+        const healthy = perRunChecks.filter(
+          sample => sample.database_healthy_after === true
+        ).length;
+        details.push(`healthy after ${healthy}/${perRunChecks.length} checked runs`);
+      }
+
+      if (strategy.database_healthy_preflight_passed_for_each_sample === true) {
+        details.push("preflight passed for each run");
+      }
+
+      if (strategy.database_healthy_after_series === true) {
+        details.push("healthy after the series");
+      }
+
+      return `${strategy.label}: ${details.join("; ") || "no database check recorded"}.`;
+    });
+
+    document.querySelector(".note p").textContent = databaseLines.join(" ");
+  } catch (error) {
+    subtitle.textContent = `Dashboard could not load the comparison: ${error.message}`;
   }
+}
+
+loadComparison();
 </script>
 </body>
 </html>
+

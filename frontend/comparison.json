@@ -1,0 +1,56 @@
+{
+  "comparison_id": "api-recovery-2026-12-20",
+  "service": "api",
+  "planned_outage_seconds": 12,
+  "measurement_note": "Each duration includes the planned outage and local command/startup/health-probe timing.",
+  "strategies": [
+    {
+      "name": "pause_unpause",
+      "samples": [
+        {
+          "replay_id": "88ea98e0-ee41-4421-9fe3-eb7fbcade357",
+          "recovery_duration_ms": 13984.83,
+          "api_recovered": true,
+          "database_healthy_after": true,
+          "transition_event_count": 3
+        },
+        {
+          "replay_id": "4aa6d8a5-6c62-4ba2-98b7-16e2954f48bf",
+          "recovery_duration_ms": 13881.44,
+          "api_recovered": true,
+          "database_healthy_after": true,
+          "transition_event_count": 3
+        },
+        {
+          "replay_id": "e5f544bb-17d6-420b-82ab-d04d087a8638",
+          "recovery_duration_ms": 13678.97,
+          "api_recovered": true,
+          "database_healthy_after": true,
+          "transition_event_count": 3
+        }
+      ]
+    },
+    {
+      "name": "compose_stop_wait_start",
+      "samples": [
+        {
+          "sample": 1,
+          "recovery_duration_ms": 15895.32,
+          "api_recovered": true
+        },
+        {
+          "sample": 2,
+          "recovery_duration_ms": 15312.38,
+          "api_recovered": true
+        },
+        {
+          "sample": 3,
+          "recovery_duration_ms": 16749.77,
+          "api_recovered": true
+        }
+      ],
+      "database_healthy_preflight_passed_for_each_sample": true,
+      "database_healthy_after_series": true
+    }
+  ]
+}
